@@ -1,4 +1,4 @@
-# Network Utility
+# Network Tools
 
 A Mac app that puts a window on the classic network tools: interface
 information, Netstat, Ping, Lookup (dig), Traceroute, Whois, Finger, and Port
@@ -8,8 +8,8 @@ Scan (netcat). Requires macOS 14 or later.
 
 ## Build
 
-1. Install Xcode 16 or later. Use Xcode 26 or later to get the glass effects on
-   macOS 26 and later; older versions of Xcode build the frosted look instead.
+1. Install Xcode 26 or later. The app icon is an Icon Composer file, which older
+   versions of Xcode can't build.
 2. Open `NetworkUtility.xcodeproj` and choose Product > Run.
 
 The app is signed to run on your own Mac. To give it to other people without
@@ -50,4 +50,4 @@ building it on another platform.
 
 ## License
 
-This project doesn't have a license yet. It contains no third-party code.
+[MIT](LICENSE). The app contains no third-party code.

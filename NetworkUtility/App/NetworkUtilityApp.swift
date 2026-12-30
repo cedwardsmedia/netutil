@@ -7,7 +7,7 @@ struct NetworkUtilityApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
-        Window("Network Utility", id: "main") {
+        Window("Network Tools", id: "main") {
             ContentView(model: model)
         }
         .windowStyle(.hiddenTitleBar)

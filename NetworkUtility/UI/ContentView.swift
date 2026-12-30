@@ -110,7 +110,7 @@ private struct WindowToolbar: ViewModifier {
     }
 
     private var title: some View {
-        Text("Network Utility").font(.system(size: 15, weight: .medium))
+        Text("Network Tools").font(.system(size: 15, weight: .medium))
     }
 
     private var button: some View {

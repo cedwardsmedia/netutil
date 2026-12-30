@@ -3,17 +3,23 @@ import SwiftUI
 struct InfoView: View {
     @Bindable var model: AppModel
 
+    private static let columnSpacing: CGFloat = 24
+
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Select a network interface for information.")
                     .font(.system(size: 14))
-                HStack {
+                // Two equal halves with the same gap as the cards, so the picker
+                // lines up with the card below it.
+                HStack(spacing: Self.columnSpacing) {
                     InterfacePicker(interfaces: model.interfaces, selection: $model.selectedInterfaceID)
-                        .frame(width: 384)
-                    Spacer()
-                    if let interface = model.selectedInterface {
-                        LinkBadge(isActive: interface.isActive)
+                        .frame(maxWidth: .infinity)
+                    HStack {
+                        Spacer()
+                        if let interface = model.selectedInterface {
+                            LinkBadge(isActive: interface.isActive)
+                        }
                     }
                 }
             }
@@ -35,7 +41,7 @@ struct InfoView: View {
     }
 
     private func details(_ interface: NetworkInterface) -> some View {
-        HStack(alignment: .top, spacing: 24) {
+        HStack(alignment: .top, spacing: Self.columnSpacing) {
             InfoCard(title: "Interface Information", symbol: "arrow.left.and.right", detail: interface.id) {
                 InfoRow("Hardware Address", interface.hardwareAddress, isCode: true)
                 InfoRow(interface.addresses.count > 1 ? "IP Addresses" : "IP Address",

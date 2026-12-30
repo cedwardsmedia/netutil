@@ -109,23 +109,43 @@ struct FingerForm: ToolForm, Equatable {
     }
 }
 
-struct PortScanForm: ToolForm, Equatable {
+/// Port Scan runs `nc`, which checks one port at a time and prints a line for
+/// each open one. A host that ignores connections uses up the whole timeout on
+/// every port, so the ports are shared out among many copies of `nc`.
+struct PortScanForm: Equatable {
     var host = ""
-    var limitsPorts = false
     var ports = "1-1024"
-    var detectsServices = false
-    var skipsPing = false
 
-    func command(using locator: ToolLocator) throws -> ToolCommand {
-        let host = try Field.token(host, label: "a host or network")
-        // A connect scan (-sT) is the only kind that works without root.
-        var arguments = ["--noninteractive", "--unprivileged", "--system-dns", "-sT", "-T4", "--stats-every", "5s"]
-        if let data = locator.nmapDataDirectory { arguments += ["--datadir", data.path] }
-        if Field.isIPv6(host) { arguments.append("-6") }
-        if skipsPing { arguments.append("-Pn") }
-        if detectsServices { arguments.append("-sV") }
-        if limitsPorts { arguments += ["-p", try Field.ports(ports)] }
-        return ToolCommand(executable: try locator.locate("nmap"), arguments: arguments + [host])
+    func scan(using locator: ToolLocator) throws -> PortScan {
+        let host = try Field.host(host)
+        guard !host.contains("/") else { throw ToolError.singleHostOnly }
+        return PortScan(executable: try locator.locate("nc"), host: host, ports: try Field.ports(ports))
+    }
+}
+
+struct PortScan: Equatable, Sendable {
+    /// Each copy of `nc` holds a few open files, and an app may have only 256.
+    static let maximumRunning = 32
+
+    let commands: [ToolCommand]
+    /// The same scan without the splitting, for display only.
+    let displayText: String
+
+    init(executable: URL, host: String, ports: [ClosedRange<Int>]) {
+        func command(_ range: ClosedRange<Int>) -> ToolCommand {
+            let text = range.count == 1 ? "\(range.lowerBound)" : "\(range.lowerBound)-\(range.upperBound)"
+            // -z closes each connection at once; -G is the timeout in seconds.
+            return ToolCommand(executable: executable, arguments: ["-z", "-G", "1", host, text])
+        }
+        // Small pieces show results sooner, but a big scan mustn't start
+        // thousands of processes.
+        let size = max(8, ports.reduce(0) { $0 + $1.count } / 256)
+        commands = ports.flatMap { range in
+            stride(from: range.lowerBound, through: range.upperBound, by: size).map { start in
+                command(start...min(start + size - 1, range.upperBound))
+            }
+        }
+        displayText = ports.map { command($0).displayText }.joined(separator: "; ")
     }
 }
 
@@ -151,10 +171,11 @@ enum Field {
         return value
     }
 
-    /// Accepts comma-separated ports and ranges, such as "22,80,8000-8100".
-    static func ports(_ text: String) throws -> String {
+    /// Reads comma-separated ports and ranges, such as "22,80,8000-8100", into
+    /// ascending ranges with overlaps merged.
+    static func ports(_ text: String) throws -> [ClosedRange<Int>] {
         let value = text.filter { !$0.isWhitespace }
-        for part in value.split(separator: ",", omittingEmptySubsequences: false) {
+        let ranges = try value.split(separator: ",", omittingEmptySubsequences: false).map { part in
             let bounds = part.split(separator: "-", omittingEmptySubsequences: false).map { bound -> Int in
                 bound.allSatisfy { $0.isASCII && $0.isNumber } ? Int(bound) ?? 0 : 0
             }
@@ -162,8 +183,17 @@ enum Field {
                   bounds.allSatisfy({ (1...65535).contains($0) }),
                   bounds[0] <= bounds[bounds.count - 1]
             else { throw ToolError.invalidPorts }
+            return bounds[0]...bounds[bounds.count - 1]
         }
-        return value
+        var merged: [ClosedRange<Int>] = []
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = merged.last, range.lowerBound <= last.upperBound + 1 {
+                merged[merged.count - 1] = last.lowerBound...max(last.upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
     }
 
     static func isIPv4(_ text: String) -> Bool {

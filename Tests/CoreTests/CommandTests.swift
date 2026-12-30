@@ -7,11 +7,9 @@ final class CommandTests: XCTestCase {
 
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try install(["netstat", "ping", "ping6", "dig", "traceroute", "traceroute6", "whois"], in: "system")
-        try install(["finger", "nmap", "whois"], in: "bundled")
-        locator = ToolLocator(systemDirectories: [root.appendingPathComponent("system").path],
-                              bundledDirectory: root.appendingPathComponent("bundled"),
-                              nmapDataDirectory: URL(fileURLWithPath: "/data"))
+        try install(["netstat", "dig", "traceroute", "traceroute6", "whois", "finger", "nc"], in: "usr")
+        try install(["ping", "ping6"], in: "sbin")
+        locator = ToolLocator(directories: ["usr", "sbin"].map { root.appendingPathComponent($0).path })
     }
 
     override func tearDownWithError() throws {
@@ -37,9 +35,9 @@ final class CommandTests: XCTestCase {
         }
     }
 
-    func testSystemCopyIsPreferredAndBundledCopyIsTheFallback() throws {
-        XCTAssertTrue(try locator.locate("whois").path.contains("/system/"))
-        XCTAssertTrue(try locator.locate("finger").path.contains("/bundled/"))
+    func testToolsAreFoundInEveryDirectory() throws {
+        XCTAssertTrue(try locator.locate("finger").path.hasSuffix("/usr/finger"))
+        XCTAssertTrue(try locator.locate("ping").path.hasSuffix("/sbin/ping"))
         XCTAssertThrowsError(try locator.locate("nonesuch")) {
             XCTAssertEqual($0 as? ToolError, .missingTool("nonesuch"))
         }
@@ -82,20 +80,37 @@ final class CommandTests: XCTestCase {
         assertRejected(FingerForm(user: "ann"))
     }
 
-    func testPortScan() throws {
-        let base = ["--noninteractive", "--unprivileged", "--system-dns", "-sT", "-T4",
-                    "--stats-every", "5s", "--datadir", "/data"]
-        XCTAssertEqual(try arguments(PortScanForm(host: "192.0.2.0/24")), base + ["192.0.2.0/24"])
-        XCTAssertEqual(try arguments(PortScanForm(host: "::1", limitsPorts: true, ports: "22, 80-90",
-                                                  detectsServices: true, skipsPing: true)),
-                       base + ["-6", "-Pn", "-sV", "-p", "22,80-90", "::1"])
-        assertRejected(PortScanForm(host: "example.com", limitsPorts: true, ports: "90-80"), .invalidPorts)
+    private func assertScanRejected(_ form: PortScanForm, _ expected: ToolError? = nil, line: UInt = #line) {
+        XCTAssertThrowsError(try form.scan(using: locator), line: line) { error in
+            if let expected { XCTAssertEqual(error as? ToolError, expected, line: line) }
+        }
     }
 
-    func testPortLists() {
-        for valid in ["1", "65535", "22,80", "1-1024", "22, 8000-8100"] {
-            XCTAssertNoThrow(try Field.ports(valid), valid)
+    func testPortScan() throws {
+        let scan = try PortScanForm(host: "example.com", ports: "80, 20-30").scan(using: locator)
+        XCTAssertEqual(scan.displayText, "nc -z -G 1 example.com 20-30; nc -z -G 1 example.com 80")
+        XCTAssertEqual(scan.commands.map(\.arguments), [["-z", "-G", "1", "example.com", "20-27"],
+                                                        ["-z", "-G", "1", "example.com", "28-30"],
+                                                        ["-z", "-G", "1", "example.com", "80"]])
+        assertScanRejected(PortScanForm(host: "example.com", ports: "90-80"), .invalidPorts)
+        assertScanRejected(PortScanForm(host: "192.0.2.0/24"), .singleHostOnly)
+        assertScanRejected(PortScanForm(host: "-l"))
+    }
+
+    func testPortScanCoversEveryPortOnce() throws {
+        for ports in ["1-1024", "1-65535", "443", "65535"] {
+            let scan = try PortScanForm(host: "::1", ports: ports).scan(using: locator)
+            let covered = try scan.commands.flatMap { try Field.ports($0.arguments.last!).flatMap(Array.init) }
+            XCTAssertEqual(covered, try Field.ports(ports).flatMap(Array.init), ports)
+            XCTAssertLessThanOrEqual(scan.commands.count, 300, ports)
         }
+    }
+
+    func testPortLists() throws {
+        XCTAssertEqual(try Field.ports("22"), [22...22])
+        XCTAssertEqual(try Field.ports("1-65535"), [1...65535])
+        XCTAssertEqual(try Field.ports("8000-8100, 22"), [22...22, 8000...8100])
+        XCTAssertEqual(try Field.ports("22,20-30,25-40,41,22"), [20...41])
         for invalid in ["", "0", "65536", "80-", "-80", "1-2-3", "http", "22,,80", "-oN/tmp/x", "٣"] {
             XCTAssertThrowsError(try Field.ports(invalid), invalid)
         }
@@ -109,7 +124,6 @@ final class CommandTests: XCTestCase {
         assertRejected(LookupForm(name: "example.com", server: "-f/etc/passwd"))
         assertRejected(WhoisForm(query: "-h evil.example"))
         assertRejected(FingerForm(user: "-l", host: "example.com"))
-        assertRejected(PortScanForm(host: "-iL/etc/passwd"))
     }
 
     func testDisplayTextIsQuotedForTheShell() {

@@ -35,9 +35,7 @@ final class AppModel {
     var portScan = PortScanForm()
 
     @ObservationIgnored private let sessions = Dictionary(uniqueKeysWithValues: Tool.allCases.map { ($0, ToolSession()) })
-    @ObservationIgnored private let locator = ToolLocator(
-        bundledDirectory: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers"),
-        nmapDataDirectory: Bundle.main.resourceURL?.appendingPathComponent("nmap"))
+    @ObservationIgnored private let locator = ToolLocator()
 
     var selectedInterface: NetworkInterface? {
         interfaces.first { $0.id == selectedInterfaceID }
@@ -54,16 +52,19 @@ final class AppModel {
     }
 
     func run(_ tool: Tool) {
-        let form: any ToolForm = switch tool {
+        let form: (any ToolForm)? = switch tool {
         case .netstat: netstat
         case .ping: ping
         case .lookup: lookup
         case .traceroute: traceroute
         case .whois: whois
         case .finger: finger
-        case .portScan: portScan
+        case .portScan: nil
         }
-        let locator = locator
+        guard let form else {
+            session(for: tool).startScan { try portScan.scan(using: locator) }
+            return
+        }
         session(for: tool).start { try form.command(using: locator) }
     }
 

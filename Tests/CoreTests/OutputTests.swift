@@ -124,4 +124,71 @@ final class OutputTests: XCTestCase {
         try await waitUntil { !session.isRunning }
         XCTAssertEqual(session.status, .stopped)
     }
+
+    // MARK: - Port scan
+
+    /// Runs a scan with a script in place of nc. The script gets a port or a
+    /// range in $5, the same as nc.
+    @MainActor
+    private func scan(_ ports: ClosedRange<Int>, script: String,
+                      whileRunning action: (ToolSession) async throws -> Void = { _ in }) async throws -> ToolSession {
+        let tool = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("#!/bin/sh\n\(script)\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        defer { try? FileManager.default.removeItem(at: tool) }
+        let session = ToolSession()
+        session.startScan { PortScan(executable: tool, host: "h", ports: [ports]) }
+        try await action(session)
+        try await waitUntil { !session.isRunning }
+        XCTAssertNil(session.progress)
+        return session
+    }
+
+    @MainActor
+    func testScanListsOpenPortsOnWholeLines() async throws {
+        // Every port is open, and each line arrives in two pieces.
+        let session = try await scan(1...400, script: """
+            p=${5%-*}; while [ $p -le ${5#*-} ]; do
+            printf "Connection to $4 port $p " >&2; printf "[tcp/*] succeeded!\\n" >&2; p=$((p+1)); done
+            """)
+        XCTAssertEqual(session.status, .finished)
+        let lines = session.log.text.split(separator: "\n").map(String.init)
+        XCTAssertEqual(Set(lines), Set((1...400).map { "Connection to h port \($0) [tcp/*] succeeded!" }))
+        XCTAssertEqual(lines.count, 400)
+    }
+
+    @MainActor
+    func testScanWithNothingOpenIsNotAnError() async throws {
+        let session = try await scan(1...64, script: "exit 1")
+        XCTAssertEqual(session.status, .finished)
+        XCTAssertEqual(session.log.text, "No open ports found.\n")
+    }
+
+    @MainActor
+    func testScanStopsAtTheFirstProblem() async throws {
+        let session = try await scan(1...1024, script: "echo 'nc: getaddrinfo: unknown host' >&2; exit 1")
+        XCTAssertEqual(session.status, .failed("Couldn't finish the scan"))
+        XCTAssertEqual(session.log.text, "nc: getaddrinfo: unknown host\n")
+    }
+
+    @MainActor
+    func testScanRunsPartsSideBySideAndReportsProgress() async throws {
+        // 128 parts of half a second each: over a minute one at a time.
+        let start = Date()
+        _ = try await scan(1...1024, script: "sleep 0.5; exit 1") { session in
+            try await self.waitUntil { (session.progress ?? 0) > 0 }
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
+    @MainActor
+    func testScanCanBeStopped() async throws {
+        let start = Date()
+        let session = try await scan(1...1024, script: "exec sleep 30") { session in
+            try await Task.sleep(nanoseconds: 200_000_000)
+            session.stop()
+        }
+        XCTAssertEqual(session.status, .stopped)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
 }

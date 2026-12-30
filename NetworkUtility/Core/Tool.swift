@@ -31,22 +31,14 @@ enum Tool: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Finds executables: the copy in macOS if there is one, otherwise the copy
-/// bundled with the app.
+/// Finds the tools that come with macOS.
 struct ToolLocator: Sendable {
-    var systemDirectories = ["/usr/bin", "/usr/sbin", "/bin", "/sbin"]
-    /// Contents/Helpers in the app bundle.
-    var bundledDirectory: URL?
-    /// Folder holding nmap's data files.
-    var nmapDataDirectory: URL?
+    var directories = ["/usr/bin", "/usr/sbin", "/bin", "/sbin"]
 
     func locate(_ name: String) throws -> URL {
-        var candidates = systemDirectories.map { URL(fileURLWithPath: $0).appendingPathComponent(name) }
-        if let bundledDirectory {
-            candidates.append(bundledDirectory.appendingPathComponent(name))
-        }
-        for url in candidates where FileManager.default.isExecutableFile(atPath: url.path) {
-            return url
+        for directory in directories {
+            let url = URL(fileURLWithPath: directory).appendingPathComponent(name)
+            if FileManager.default.isExecutableFile(atPath: url.path) { return url }
         }
         throw ToolError.missingTool(name)
     }
@@ -75,14 +67,16 @@ enum ToolError: LocalizedError, Equatable {
     case emptyField(String)
     case invalidField(String)
     case invalidPorts
+    case singleHostOnly
     case launchFailed(String)
 
     var errorDescription: String? {
         switch self {
-        case .missingTool(let name): "Couldn't find \(name) in macOS or in this app."
+        case .missingTool(let name): "Couldn't find \(name) in macOS."
         case .emptyField(let field): "Enter \(field)."
         case .invalidField(let field): "Enter \(field) without spaces or a leading hyphen."
         case .invalidPorts: "Enter ports from 1 to 65535, such as 22,80,8000-8100."
+        case .singleHostOnly: "Enter one host. Port Scan can't scan a whole network."
         case .launchFailed(let reason): "Couldn't start the tool: \(reason)"
         }
     }

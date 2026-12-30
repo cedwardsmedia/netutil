@@ -81,17 +81,8 @@ struct ToolView: View {
             field("Host", text: $model.finger.host, prompt: "example.com")
 
         case .portScan:
-            VStack(alignment: .leading, spacing: 10) {
-                field("Host or network", text: $model.portScan.host, prompt: "192.0.2.1 or 192.0.2.0/24")
-                HStack(spacing: 16) {
-                    Toggle("Only ports", isOn: $model.portScan.limitsPorts)
-                    TextField("Ports", text: $model.portScan.ports, prompt: Text("22,80,8000-8100"))
-                        .frame(width: 130)
-                        .disabled(!model.portScan.limitsPorts)
-                    Toggle("Identify services", isOn: $model.portScan.detectsServices)
-                    Toggle("Scan even if the host seems down", isOn: $model.portScan.skipsPing)
-                }
-            }
+            field("Host", text: $model.portScan.host, prompt: "example.com or 192.0.2.1")
+            field("Ports", text: $model.portScan.ports, prompt: "22,80,8000-8100")
         }
     }
 
@@ -152,6 +143,10 @@ struct ToolView: View {
         case .idle:
             EmptyView()
         case .running:
+            if let progress = session.progress {
+                Text(progress, format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit()
+            }
             ProgressView()
                 .controlSize(.small)
                 .accessibilityLabel("Running")

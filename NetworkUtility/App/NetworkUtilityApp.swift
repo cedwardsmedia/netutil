@@ -28,13 +28,8 @@ struct NetworkUtilityApp: App {
                     .disabled(model.runningSession == nil)
                 Divider()
             }
-            CommandGroup(replacing: .help) {
-                Button("Acknowledgments") {
-                    if let licenses = Bundle.main.resourceURL?.appendingPathComponent("Licenses") {
-                        NSWorkspace.shared.open(licenses)
-                    }
-                }
-            }
+            // The app has no help book, so leave out the default Help item.
+            CommandGroup(replacing: .help) {}
         }
     }
 }

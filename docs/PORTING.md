@@ -7,7 +7,7 @@ document and `NetworkUtility/Core` disagree, the code is right.
 ## Parts to build
 
 1. **Commands.** Turn each tab's fields into an executable and a list of arguments.
-2. **Tool lookup.** Find the executable on the system, or use a bundled copy.
+2. **Tool lookup.** Find the executable on the system.
 3. **Runner.** Start the tool, stream its output, and stop it on request.
 4. **Interface scanner.** Read the data for the Info tab.
 5. **UI.** Eight tabs over the parts above.
@@ -26,7 +26,7 @@ platform.
 | Traceroute | `[-n] HOST` |
 | Whois | `[-h SERVER] QUERY` |
 | Finger | `[USER]@HOST` |
-| Port Scan | `--noninteractive --unprivileged --system-dns -sT -T4 --stats-every 5s --datadir DIR [-6] [-Pn] [-sV] [-p PORTS] TARGET` |
+| Port Scan | `-z -G 1 HOST PORT` or `-z -G 1 HOST FIRST-LAST`, with `nc` |
 
 An address with a colon is IPv6. On macOS, Ping and Traceroute then use `ping6`
 and `traceroute6`.
@@ -41,11 +41,27 @@ and `traceroute6`.
 | Traceroute | Often not installed. `tracepath` needs no special rights. | `tracert`, with `-d` instead of `-n`. |
 | Whois | Usually a separate package. | Not included. |
 | Finger | Usually a separate package. | `finger` is included. |
-| Port Scan | `nmap` package. | Needs Npcap for most scans. Npcap has its own license, which doesn't allow bundling without permission. |
+| Port Scan | Options depend on the version of `nc`. OpenBSD's needs `-z -v -w 1`, and `-v` also reports closed ports. | Not included. Make the TCP connections yourself. |
 
 Whois and finger are simple enough to write yourself. Connect to TCP port 43 or
 79, send one line ending in CR LF, and show what comes back until the server
 closes the connection.
+
+### Port Scan
+
+- `nc` tries ports in order and waits up to a second (`-G 1`) for each. A firewall
+  that ignores connections makes 1024 ports take 17 minutes, so split the ports
+  into parts and run up to 32 copies of `nc` at once.
+- Use parts of 8 ports, or more for big scans, to stay near 256 processes in all.
+- With `-z`, Apple's `nc` prints a line ending in `succeeded!` for each open port,
+  on standard error, and nothing for closed ports. It exits with 1 if none of its
+  ports are open, which isn't a failure.
+- Any other line is a problem, such as an unknown host. Every part would repeat
+  it, so show it once and stop the scan.
+- Pass on whole lines, so that output from two processes can't mix.
+
+Connecting to the ports from your own code is just as good, and avoids the
+processes.
 
 ### Checking input
 
@@ -54,7 +70,8 @@ closes the connection.
   spaces or control characters. Without the hyphen rule, someone could paste a
   "host name" that is really an option. Whois queries may contain spaces.
 - Ports are a comma-separated list of numbers or ranges from 1 to 65535, with
-  each range in ascending order.
+  each range in ascending order. Sort them and merge any that overlap.
+- Port Scan takes one host, so reject a network such as `192.0.2.0/24`.
 
 `Tests/CoreTests/CommandTests.swift` lists the exact cases.
 
@@ -116,6 +133,5 @@ The design is in [mockup.png](mockup.png).
 
 ## Licensing
 
-Nmap's [license](https://nmap.org/npsl/) applies to any app that bundles nmap and
-is designed to run it. To avoid that, don't bundle nmap; run a copy the user has
-installed, or write a TCP connect scanner.
+Check a tool's license before you bundle it. In particular, avoid bundling nmap:
+its [license](https://nmap.org/npsl/) then applies to the whole app.
